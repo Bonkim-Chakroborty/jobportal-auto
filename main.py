@@ -5,70 +5,72 @@ from datetime import datetime
 
 # ১. আপনার তথ্য
 APIFY_TOKEN = 'apify_api_FKxkUuQqxQMbnh1Vd0T9aBPOdG33av1xjzTq'
-ACTOR_ID = 'hKByXkMQaC5Qt9UMN'
 SUPABASE_URL = "https://xilgbswaqdulzxpslywu.supabase.co"
 SUPABASE_KEY = "sb_publishable_9I4HXqHt4urEaR91SUE3-g_98BCWvFH"
 
 # Supabase কানেকশন
 supabase: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-def run_apify_actor():
-    print("⏳ Apify Actor রান করা হচ্ছে...")
-    url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/runs?token={APIFY_TOKEN}"
-    
-    # আপনার স্ক্র্যাপারের ইনপুট
-    payload = {
-        "keyword": "Software Engineer",
-        "location": "Bangladesh",
-        "maxResults": 20 
-    }
-    
+# ২. Apify Actor রান করার ফাংশন
+def fetch_apify_data(actor_id, payload, source_name):
+    print(f"\n⏳ {source_name} থেকে ডেটা আনা হচ্ছে...")
+    url = f"https://api.apify.com/v2/acts/{actor_id}/runs?token={APIFY_TOKEN}"
     headers = {"Content-Type": "application/json"}
-    response = requests.post(url, json=payload, headers=headers)
     
+    response = requests.post(url, json=payload, headers=headers)
     if response.status_code != 201:
-        print("❌ Apify Actor রান করতে সমস্যা:", response.text)
-        return None
+        print(f"❌ {source_name} Actor রান করতে সমস্যা:", response.text)
+        return []
 
     run_data = response.json()
     run_id = run_data['data']['id']
-    print(f"✅ Actor রান শুরু হয়েছে। Run ID: {run_id}")
+    print(f"✅ {source_name} Actor রান শুরু হয়েছে। Run ID: {run_id}")
 
+    # রান শেষ হওয়া পর্যন্ত অপেক্ষা
     while True:
         status_url = f"https://api.apify.com/v2/actor-runs/{run_id}?token={APIFY_TOKEN}"
         status_res = requests.get(status_url).json()
         status = status_res['data']['status']
         
         if status == 'SUCCEEDED':
-            print("🎉 Apify রান সফলভাবে শেষ হয়েছে!")
+            print(f"🎉 {source_name} রান সফলভাবে শেষ হয়েছে!")
             break
         elif status in ['FAILED', 'ABORTED', 'TIMED-OUT']:
-            print(f"❌ Apify রান ব্যর্থ হয়েছে। স্ট্যাটাস: {status}")
-            return None
+            print(f"❌ {source_name} রান ব্যর্থ হয়েছে। স্ট্যাটাস: {status}")
+            return []
         else:
-            print(f"⏳ রান হচ্ছে... স্ট্যাটাস: {status}")
+            print(f"⏳ {source_name} রান হচ্ছে... স্ট্যাটাস: {status}")
             time.sleep(15)
 
     dataset_id = status_res['data']['defaultDatasetId']
     dataset_url = f"https://api.apify.com/v2/datasets/{dataset_id}/items?token={APIFY_TOKEN}&format=json"
     
-    print("📥 ডেটা ডাউনলোড হচ্ছে...")
+    print(f"📥 {source_name} ডেটা ডাউনলোড হচ্ছে...")
     return requests.get(dataset_url).json()
 
-def save_to_supabase(jobs):
-    print(f"💾 Supabase-এ ডেটা প্রসেস করা হচ্ছে...")
+
+# ৩. ডেটা প্রসেস এবং Supabase-এ সেভ করার ফাংশন
+def save_to_supabase(jobs, source_name):
+    if not jobs:
+        return
+    print(f"💾 {source_name} এর {len(jobs)} টি জব প্রসেস করা হচ্ছে...")
     success_count = 0
-    today_date = datetime.now().strftime("%Y-%m-%d") # অটোমেটিক আজকের তারিখ
+    today_date = datetime.now().strftime("%Y-%m-%d")
     
     for job in jobs:
-        title = job.get('title', 'Unknown Title')
+        # ফিল্ডগুলো বের করা (LinkedIn এবং BDJobs এর ফিল্ডের নাম আলাদা হতে পারে)
+        title = job.get('title', job.get('jobTitle', 'Unknown Title'))
         company = job.get('companyName', job.get('company', 'Unknown Company'))
         
         location = 'Unknown'
         if 'location' in job:
-            location = job['location'] if isinstance(job['location'], str) else job['location'].get('city', 'Unknown')
-            
-        apply_link = job.get('link', job.get('url', 'https://example.com'))
+            if isinstance(job['location'], str):
+                location = job['location']
+            elif isinstance(job['location'], dict):
+                location = job['location'].get('city', job['location'].get('name', 'Unknown'))
+        
+        # লিংক বের করা
+        apply_link = job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', 'https://example.com'))))
         
         job_type = "Non-Government" 
         if "bank" in title.lower() or "government" in company.lower() or "govt" in title.lower():
@@ -79,25 +81,52 @@ def save_to_supabase(jobs):
             "company": company,
             "type": job_type,
             "location": location,
-            "source": "LinkedIn",
+            "source": source_name,
             "apply_link": apply_link,
             "posted_date": today_date 
         }
 
-        # try-except দিয়ে ডুপ্লিকেট এরর হ্যান্ডেল করা হয়েছে
         try:
             supabase.table('jobs').insert(data_to_insert).execute()
             success_count += 1
         except Exception as e:
-            # ডুপ্লিকেট এরর হলে স্কিপ করবে, অন্য এরর হলে প্রিন্ট করবে
             if 'duplicate key' not in str(e):
-                print(f"⚠️ সমস্যা: {e}")
+                print(f"⚠️ একটি জব সেভ করতে সমস্যা: {e}")
             
-    print(f"✅ সফলভাবে {success_count} টি নতুন জব সেভ হয়েছে!")
+    print(f"✅ {source_name} থেকে সফলভাবে {success_count} টি নতুন জব সেভ হয়েছে!")
 
+
+# ৪. মেইন এক্সিকিউশন
 if __name__ == "__main__":
-    scraped_jobs = run_apify_actor()
-    if scraped_jobs and len(scraped_jobs) > 0:
-        save_to_supabase(scraped_jobs)
-    else:
-        print("⚠️ কোনো ডেটা পাওয়া যায়নি বা রান ব্যর্থ হয়েছে।")
+    
+    # ================= লিংকডইন সেটআপ =================
+    linkedin_actor = 'hKByXkMQaC5Qt9UMN' 
+    linkedin_payload = {
+        "keyword": "Software Engineer",
+        "location": "Bangladesh",
+        "maxResults": 10 
+    }
+    
+    # ================= বিডিজবস সেটআপ =================
+    bdjobs_actor = 'vero-api/bdjobs-jobs-scraper' 
+    
+    # নোট: এই Actor-এর ইনপুট ফরম্যাট Apify-তে একবার চেক করে নিন। 
+    # সাধারণত এখানে keyword বা searchTerm দেওয়া লাগে।
+    bdjobs_payload = {
+        "keyword": "Software Engineer", # অথবা "searchTerm": "Software Engineer"
+        "maxItems": 10 
+    }
+
+    # --- রান শুরু ---
+    
+    # ১. লিংকডইন থেকে ডেটা আনা
+    linkedin_jobs = fetch_apify_data(linkedin_actor, linkedin_payload, "LinkedIn")
+    
+    # ২. বিডিজবস থেকে ডেটা আনা
+    bdjobs_jobs = fetch_apify_data(bdjobs_actor, bdjobs_payload, "BDJobs")
+    
+    # ৩. সুপাবেজে সেভ করা
+    save_to_supabase(linkedin_jobs, "LinkedIn")
+    save_to_supabase(bdjobs_jobs, "BDJobs")
+    
+    print("\n🎉 সব কাজ সম্পন্ন!")
