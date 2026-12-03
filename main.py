@@ -26,7 +26,6 @@ def fetch_apify_data(actor_id, payload, source_name):
     run_id = run_data['data']['id']
     print(f"✅ {source_name} Actor রান শুরু হয়েছে। Run ID: {run_id}")
 
-    # রান শেষ হওয়া পর্যন্ত অপেক্ষা
     while True:
         status_url = f"https://api.apify.com/v2/actor-runs/{run_id}?token={APIFY_TOKEN}"
         status_res = requests.get(status_url).json()
@@ -58,7 +57,6 @@ def save_to_supabase(jobs, source_name):
     today_date = datetime.now().strftime("%Y-%m-%d")
     
     for job in jobs:
-        # ফিল্ডগুলো বের করা (LinkedIn এবং BDJobs এর ফিল্ডের নাম আলাদা হতে পারে)
         title = job.get('title', job.get('jobTitle', 'Unknown Title'))
         company = job.get('companyName', job.get('company', 'Unknown Company'))
         
@@ -69,9 +67,16 @@ def save_to_supabase(jobs, source_name):
             elif isinstance(job['location'], dict):
                 location = job['location'].get('city', job['location'].get('name', 'Unknown'))
         
-        # লিংক বের করা
         apply_link = job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', 'https://example.com'))))
         
+        # 💡 নতুন লজিক: ডেসক্রিপশন খুঁজে বের করা
+        # Apify-র বিভিন্ন Actor ডেসক্রিপশনকে বিভিন্ন নামে রাখে (description, jobDescription, details)
+        description = job.get('description', job.get('jobDescription', job.get('details', 'No description available.')))
+        
+        # যদি ডেসক্রিপশন খুব ছোট বা খালি থাকে, তবে ডিফল্ট মেসেজ
+        if not description or len(str(description).strip()) < 10:
+            description = "⚠️ Description not available. Please click 'Apply Now' to read the full details on the official website."
+
         job_type = "Non-Government" 
         if "bank" in title.lower() or "government" in company.lower() or "govt" in title.lower():
             job_type = "Government"
@@ -83,7 +88,8 @@ def save_to_supabase(jobs, source_name):
             "location": location,
             "source": source_name,
             "apply_link": apply_link,
-            "posted_date": today_date 
+            "posted_date": today_date,
+            "description": description # 💡 নতুন ফিল্ড যোগ করা হলো
         }
 
         try:
@@ -98,8 +104,7 @@ def save_to_supabase(jobs, source_name):
 
 # ৪. মেইন এক্সিকিউশন
 if __name__ == "__main__":
-    
-    # ================= লিংকডইন সেটআপ =================
+    # লিংকডইন সেটআপ
     linkedin_actor = 'hKByXkMQaC5Qt9UMN' 
     linkedin_payload = {
         "keyword": "Software Engineer",
@@ -107,25 +112,17 @@ if __name__ == "__main__":
         "maxResults": 10 
     }
     
-    # ================= বিডিজবস সেটআপ =================
+    # বিডিজবস সেটআপ
     bdjobs_actor = 'vero-api/bdjobs-jobs-scraper' 
-    
-    # নোট: এই Actor-এর ইনপুট ফরম্যাট Apify-তে একবার চেক করে নিন। 
-    # সাধারণত এখানে keyword বা searchTerm দেওয়া লাগে।
     bdjobs_payload = {
-        "keyword": "Software Engineer", # অথবা "searchTerm": "Software Engineer"
+        "keyword": "Software Engineer",
         "maxItems": 10 
     }
 
-    # --- রান শুরু ---
-    
-    # ১. লিংকডইন থেকে ডেটা আনা
+    # রান শুরু
     linkedin_jobs = fetch_apify_data(linkedin_actor, linkedin_payload, "LinkedIn")
-    
-    # ২. বিডিজবস থেকে ডেটা আনা
     bdjobs_jobs = fetch_apify_data(bdjobs_actor, bdjobs_payload, "BDJobs")
     
-    # ৩. সুপাবেজে সেভ করা
     save_to_supabase(linkedin_jobs, "LinkedIn")
     save_to_supabase(bdjobs_jobs, "BDJobs")
     
