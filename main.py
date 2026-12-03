@@ -56,7 +56,6 @@ def save_to_supabase(jobs, source_name):
     today_date = datetime.now().strftime("%Y-%m-%d")
     
     for job in jobs:
-        # 💡 Google Jobs-এর ফিল্ডের নামগুলো এখানে চেক করা হচ্ছে
         title = job.get('job_title', job.get('title', job.get('jobTitle', 'Unknown Title')))
         company = job.get('company_name', job.get('companyName', job.get('company', 'Unknown Company')))
         
@@ -67,20 +66,21 @@ def save_to_supabase(jobs, source_name):
             elif isinstance(job['location'], dict):
                 location = job['location'].get('city', job['location'].get('name', 'Unknown'))
         
-        # লিংক বের করা (URL ফিল্ডসহ)
         apply_link = job.get('URL', job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', job.get('job_url', 'https://example.com'))))))
         
-        # ডেসক্রিপশন বের করার লজিক
-        description = job.get('description', 
-                      job.get('jobDescription', 
-                      job.get('details', '')))
+        description = job.get('description', job.get('jobDescription', job.get('details', '')))
         
         if not description or len(str(description).strip()) < 10:
             description = "⚠️ Description not available. Please click 'Apply Now' to read the full details on the official website."
 
+        # 💡 সরকারি না বেসরকারি তা চেক করা
         job_type = "Non-Government" 
         if "bank" in title.lower() or "government" in company.lower() or "govt" in title.lower():
             job_type = "Government"
+
+        # 💡 নতুন লজিক: শুধু Non-Government জব সেভ হবে
+        if job_type == "Government":
+            continue # সরকারি জব হলে সেটা স্কিপ করে যাবে
 
         data_to_insert = {
             "title": title,
@@ -155,8 +155,8 @@ if __name__ == "__main__":
     google_payload = {
         "includeKeyword": "Software Engineer", 
         "locationName": "Bangladesh",
-        "pagesToFetch": 1, # ১ পেজ = প্রায় ১০টা জব
-        "datePosted": "week" # "all" দিলে সব জব আসবে
+        "pagesToFetch": 1,
+        "datePosted": "week" 
     }
     google_jobs = fetch_apify_data(google_actor, google_payload, "Google Jobs")
     save_to_supabase(google_jobs, "Google Jobs")
