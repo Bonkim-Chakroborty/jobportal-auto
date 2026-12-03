@@ -56,8 +56,9 @@ def save_to_supabase(jobs, source_name):
     today_date = datetime.now().strftime("%Y-%m-%d")
     
     for job in jobs:
-        title = job.get('title', job.get('jobTitle', 'Unknown Title'))
-        company = job.get('companyName', job.get('company', 'Unknown Company'))
+        # 💡 Google Jobs-এর ফিল্ডের নামগুলো এখানে চেক করা হচ্ছে
+        title = job.get('job_title', job.get('title', job.get('jobTitle', 'Unknown Title')))
+        company = job.get('company_name', job.get('companyName', job.get('company', 'Unknown Company')))
         
         location = 'Unknown'
         if 'location' in job:
@@ -66,7 +67,8 @@ def save_to_supabase(jobs, source_name):
             elif isinstance(job['location'], dict):
                 location = job['location'].get('city', job['location'].get('name', 'Unknown'))
         
-        apply_link = job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', job.get('job_url', 'https://example.com')))))
+        # লিংক বের করা (URL ফিল্ডসহ)
+        apply_link = job.get('URL', job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', job.get('job_url', 'https://example.com'))))))
         
         # ডেসক্রিপশন বের করার লজিক
         description = job.get('description', 
@@ -104,21 +106,20 @@ def save_to_supabase(jobs, source_name):
 # ৪. মেইন এক্সিকিউশন
 if __name__ == "__main__":
     
-    # ================= ১. বিডিজবস (সরাসরি ফুল ডেসক্রিপশন সহ) =================
+    # ================= ১. বিডিজবস =================
     print("--- বিডিজবস প্রসেস শুরু ---")
     bdjobs_actor = 'vero-api/bdjobs-jobs-scraper' 
     bdjobs_payload = {
         "keywords": "Software Engineer", 
         "country": "bd",
         "maxItems": 5,
-        "fetchExtraJobInfo": True  # 💡 এটা True করলেই ফুল ডেসক্রিপশন আসবে
+        "fetchExtraJobInfo": True 
     }
     bdjobs_jobs = fetch_apify_data(bdjobs_actor, bdjobs_payload, "BDJobs")
     save_to_supabase(bdjobs_jobs, "BDJobs")
 
-    # ================= ২. লিংকডইন (দুই ধাপ) =================
+    # ================= ২. লিংকডইন =================
     print("\n--- লিংকডইন প্রসেস শুরু ---")
-    # ধাপ ১: শুধু লিংক আনা
     linkedin_search_actor = 'hKByXkMQaC5Qt9UMN' 
     linkedin_search_payload = {
         "keyword": "Software Engineer",
@@ -127,32 +128,37 @@ if __name__ == "__main__":
     }
     search_results = fetch_apify_data(linkedin_search_actor, linkedin_search_payload, "LinkedIn Search")
     
-    # ধাপ ২: প্রতিটা লিংকের জন্য আলাদা করে Detail Scraper রান করা
     linkedin_jobs = []
     if search_results:
         job_urls = [job.get('link') for job in search_results if job.get('link')]
         
-        # লিংকডইন Actor একবারে ১টা লিংক নেয়, তাই লুপ চালাচ্ছি
         for idx, url in enumerate(job_urls):
             print(f"🔍 লিংকডইন জব {idx+1}/{len(job_urls)} এর ডিটেইলস আনা হচ্ছে...")
-            
             linkedin_detail_actor = 'bestscrapers/linkedin-job-details-scraper' 
             linkedin_detail_payload = {
-                "job_url": url # 💡 এখানে url পাস করা হচ্ছে
+                "job_url": url
             }
             
-            # ডিটেইলস আনা
             detail_res = fetch_apify_data(linkedin_detail_actor, linkedin_detail_payload, f"LinkedIn Detail {idx+1}")
             if detail_res and len(detail_res) > 0:
                 linkedin_jobs.extend(detail_res)
-            
-            # API রেট লিমিট এড়াতে ২ সেকেন্ড অপেক্ষা
             time.sleep(2) 
     
-    # ব্যাকআপ: যদি ডিটেইলস না আসে, তবে সার্চ রেজাল্টটাই সেভ হবে
     if not linkedin_jobs and search_results:
         linkedin_jobs = search_results
 
     save_to_supabase(linkedin_jobs, "LinkedIn")
+    
+    # ================= ৩. গুগল জবস =================
+    print("\n--- গুগল জবস প্রসেস শুরু ---")
+    google_actor = 'orgupdate/google-jobs-scraper' 
+    google_payload = {
+        "includeKeyword": "Software Engineer", 
+        "locationName": "Bangladesh",
+        "pagesToFetch": 1, # ১ পেজ = প্রায় ১০টা জব
+        "datePosted": "week" # "all" দিলে সব জব আসবে
+    }
+    google_jobs = fetch_apify_data(google_actor, google_payload, "Google Jobs")
+    save_to_supabase(google_jobs, "Google Jobs")
     
     print("\n🎉 সব কাজ সম্পন্ন!")
