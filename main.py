@@ -66,15 +66,13 @@ def save_to_supabase(jobs, source_name):
             elif isinstance(job['location'], dict):
                 location = job['location'].get('city', job['location'].get('name', 'Unknown'))
         
-        apply_link = job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', 'https://example.com'))))
+        apply_link = job.get('link', job.get('apply_url', job.get('url', job.get('jobUrl', job.get('job_url', 'https://example.com')))))
         
-        # ডেসক্রিপশন বের করার লজিক (এখানে আরও বেশি ফিল্ডের নাম চেক করা হচ্ছে)
+        # ডেসক্রিপশন বের করার লজিক
         description = job.get('description', 
                       job.get('jobDescription', 
-                      job.get('details', 
-                      job.get('descriptionHtml', ''))))
+                      job.get('details', '')))
         
-        # যদি ডেসক্রিপশন খালি থাকে
         if not description or len(str(description).strip()) < 10:
             description = "⚠️ Description not available. Please click 'Apply Now' to read the full details on the official website."
 
@@ -90,7 +88,7 @@ def save_to_supabase(jobs, source_name):
             "source": source_name,
             "apply_link": apply_link,
             "posted_date": today_date,
-            "description": str(description) # ডেসক্রিপশন যুক্ত করা হলো
+            "description": str(description)
         }
 
         try:
@@ -106,56 +104,55 @@ def save_to_supabase(jobs, source_name):
 # ৪. মেইন এক্সিকিউশন
 if __name__ == "__main__":
     
-    # ================= ১. লিংকডইন (দুই ধাপ) =================
-    print("--- লিংকডইন প্রসেস শুরু ---")
+    # ================= ১. বিডিজবস (সরাসরি ফুল ডেসক্রিপশন সহ) =================
+    print("--- বিডিজবস প্রসেস শুরু ---")
+    bdjobs_actor = 'vero-api/bdjobs-jobs-scraper' 
+    bdjobs_payload = {
+        "keywords": "Software Engineer", 
+        "country": "bd",
+        "maxItems": 5,
+        "fetchExtraJobInfo": True  # 💡 এটা True করলেই ফুল ডেসক্রিপশন আসবে
+    }
+    bdjobs_jobs = fetch_apify_data(bdjobs_actor, bdjobs_payload, "BDJobs")
+    save_to_supabase(bdjobs_jobs, "BDJobs")
+
+    # ================= ২. লিংকডইন (দুই ধাপ) =================
+    print("\n--- লিংকডইন প্রসেস শুরু ---")
     # ধাপ ১: শুধু লিংক আনা
     linkedin_search_actor = 'hKByXkMQaC5Qt9UMN' 
     linkedin_search_payload = {
         "keyword": "Software Engineer",
         "location": "Bangladesh",
-        "maxResults": 5 # আপাতত ৫টা টেস্ট করেন
+        "maxResults": 5 
     }
     search_results = fetch_apify_data(linkedin_search_actor, linkedin_search_payload, "LinkedIn Search")
     
-    # ধাপ ২: লিংকগুলো দিয়ে ডেসক্রিপশন আনা
+    # ধাপ ২: প্রতিটা লিংকের জন্য আলাদা করে Detail Scraper রান করা
     linkedin_jobs = []
     if search_results:
-        # লিংকগুলো আলাদা করা
         job_urls = [job.get('link') for job in search_results if job.get('link')]
         
-        if job_urls:
-            # নোট: এখানে আপনার Apify-র সঠিক Detail Scraper Actor ID টা দিতে হবে
-            linkedin_detail_actor = 'blueskyscraper/linkedin-job-details-scraper' 
+        # লিংকডইন Actor একবারে ১টা লিংক নেয়, তাই লুপ চালাচ্ছি
+        for idx, url in enumerate(job_urls):
+            print(f"🔍 লিংকডইন জব {idx+1}/{len(job_urls)} এর ডিটেইলস আনা হচ্ছে...")
+            
+            linkedin_detail_actor = 'bestscrapers/linkedin-job-details-scraper' 
             linkedin_detail_payload = {
-                "jobUrls": job_urls 
+                "job_url": url # 💡 এখানে url পাস করা হচ্ছে
             }
-            linkedin_jobs = fetch_apify_data(linkedin_detail_actor, linkedin_detail_payload, "LinkedIn Details")
+            
+            # ডিটেইলস আনা
+            detail_res = fetch_apify_data(linkedin_detail_actor, linkedin_detail_payload, f"LinkedIn Detail {idx+1}")
+            if detail_res and len(detail_res) > 0:
+                linkedin_jobs.extend(detail_res)
+            
+            # API রেট লিমিট এড়াতে ২ সেকেন্ড অপেক্ষা
+            time.sleep(2) 
     
-    # যদি ডিটেইলস স্ক্র্যাপার কাজ না করে, তবে সার্চ রেজাল্টটাই সেভ হবে
+    # ব্যাকআপ: যদি ডিটেইলস না আসে, তবে সার্চ রেজাল্টটাই সেভ হবে
     if not linkedin_jobs and search_results:
         linkedin_jobs = search_results
 
-    # ================= ২. বিডিজবস (দুই ধাপ) =================
-    print("--- বিডিজবস প্রসেস শুরু ---")
-    # ধাপ ১: শুধু লিংক আনা
-    bdjobs_search_actor = 'vero-api/bdjobs-jobs-scraper' 
-    bdjobs_search_payload = {
-        "keyword": "Software Engineer",
-        "maxItems": 5 
-    }
-    bdjobs_search_results = fetch_apify_data(bdjobs_search_actor, bdjobs_search_payload, "BDJobs Search")
-    
-    # ধাপ ২: বিডিজবসের ডেসক্রিপশন আনা
-    bdjobs_jobs = []
-    if bdjobs_search_results:
-        # বিডিজবসের ক্ষেত্রে আপনার Actor যদি ডেসক্রিপশন না আনে, 
-        # তবে এখানে আলাদা ডিটেইল স্ক্র্যাপার লাগবে।
-        # আপাতত আমরা ধরে নিচ্ছি vero-api ডেসক্রিপশন আনছে।
-        bdjobs_jobs = bdjobs_search_results
-
-
-    # --- সুপাবেজে সেভ করা ---
     save_to_supabase(linkedin_jobs, "LinkedIn")
-    save_to_supabase(bdjobs_jobs, "BDJobs")
     
     print("\n🎉 সব কাজ সম্পন্ন!")
